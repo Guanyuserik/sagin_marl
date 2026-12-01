@@ -195,7 +195,7 @@ def _evaluate_rows(
         "processed_ratio_eval": mean("processed_ratio_eval"),
         "drop_ratio_eval": mean("drop_ratio_eval"),
         "queue_total_mean_mbit": mean("queue_total_mean") / 1.0e6,
-        "d_sys_proxy": mean("d_sys_report"),
+        "d_sys_proxy": mean("D_sys_report"),
         "reward_sum": mean("reward_sum"),
         "collision_episode_fraction": mean("collision_episode_fraction"),
         "max_abs_conservation_err": float(max_cons_err),
