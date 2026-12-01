@@ -299,7 +299,7 @@ class AblationSwitchesTests(unittest.TestCase):
                     deterministic=False,
                 )
                 views = buf.build_rollout_views(device)
-                self.assertEqual(views.training_view.transition_count, 8, msg=label)
+                self.assertEqual(views.training_view.transition_count, 24, msg=label)
             finally:
                 close_fn = getattr(group, "close", None)
                 if callable(close_fn):
