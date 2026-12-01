@@ -258,7 +258,8 @@ def cmd_eval_heldout(args: argparse.Namespace) -> None:
 def _measure_actor_latency_ms_per_slot(cfg: Any, actor: Any, *, device: Any, num_slots: int = 250) -> dict[str, float]:
     import torch
 
-    from sagin_marl.rl.structured_mappo import StructuredMAPPO, ZeroStructuredCritic
+    from sagin_marl.rl.structured_critic import ZeroStructuredCritic
+    from sagin_marl.rl.structured_mappo import StructuredMAPPO
     from sagin_marl.rl.structured_train import make_structured_driver_group
 
     learner = StructuredMAPPO(
