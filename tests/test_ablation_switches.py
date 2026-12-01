@@ -9,6 +9,7 @@ import torch
 
 from sagin_marl.env.config import load_config
 from sagin_marl.env.sagin_env import SaginParallelEnv
+from sagin_marl.rl.structured_buffer import StructuredRolloutBuffer
 from sagin_marl.rl.structured_eval import evaluate_structured_actor_exec_sources
 from sagin_marl.rl.structured_factory import build_structured_modules_from_config
 from sagin_marl.rl.structured_mappo import StructuredMAPPO
@@ -143,7 +144,7 @@ class AblationSwitchesTests(unittest.TestCase):
         cfg_sys = _make_small_cfg(num_uav=2, num_gu=8, T_steps=4, reward_mode="system_queue_level")
         cfg_pos = _make_small_cfg(num_uav=2, num_gu=8, T_steps=4, reward_mode="positive_system_queue_level")
 
-        summary_sys, rows_sys, _ = evaluate_structured_actor_exec_sources(
+        summary_sys, rows_sys = evaluate_structured_actor_exec_sources(
             cfg_sys,
             build_structured_modules_from_config(cfg_sys).actor.to(device),
             device=device,
@@ -155,7 +156,7 @@ class AblationSwitchesTests(unittest.TestCase):
             exec_sat_source="zero",
             exec_bw_source="uniform",
         )
-        summary_pos, rows_pos, _ = evaluate_structured_actor_exec_sources(
+        summary_pos, rows_pos = evaluate_structured_actor_exec_sources(
             cfg_pos,
             build_structured_modules_from_config(cfg_pos).actor.to(device),
             device=device,
@@ -217,11 +218,17 @@ class AblationSwitchesTests(unittest.TestCase):
             group = make_structured_driver_group(cfg, num_envs=2, backend="sync", mode="train")
             try:
                 learner.bind_native_runtime_contract(group)
+                group.reset_many([7000 + slot_idx for slot_idx in range(2)])
                 learner.begin_native_rollout(group, rollout_env_steps=int(cfg.T_steps), num_envs=2)
-                for slot_idx in range(2):
-                    group[slot_idx].reset(seed=7000 + slot_idx)
-                batch_view = learner.collect_native_rollout(group, horizon=int(cfg.T_steps), deterministic=False)
-                return learner, batch_view
+                buf = StructuredRolloutBuffer()
+                learner.collect_env_horizon_native_tensor_policy(
+                    group,
+                    buffer=buf,
+                    horizon=int(cfg.T_steps),
+                    deterministic=False,
+                )
+                views = buf.build_rollout_views(device)
+                return learner, views.training_view
             finally:
                 close_fn = getattr(group, "close", None)
                 if callable(close_fn):
@@ -230,15 +237,16 @@ class AblationSwitchesTests(unittest.TestCase):
         _, view_seq = _collect_once(cfg_seq, bundle_seq)
         learner_sim, view_sim = _collect_once(cfg_sim, bundle_sim)
         # Sequential mode updates selected_sat_mask inside slot 0 BEFORE BW runs.
-        bw_mask_seq_slot0 = view_seq.stage_batches[2].local_batch.selected_sat_mask[:2]
+        n_slot0 = 2 * int(cfg_seq.num_uav)
+        bw_mask_seq_slot0 = view_seq.stage_batches[2].local_batch.selected_sat_mask[:n_slot0]
         self.assertTrue(bool(bw_mask_seq_slot0.any().item()))
         # Simultaneous mode builds BW obs from pre-motion s_0 where kSlSatSelectionMatrix == -1.
-        bw_mask_sim_slot0 = view_sim.stage_batches[2].local_batch.selected_sat_mask[:2]
+        bw_mask_sim_slot0 = view_sim.stage_batches[2].local_batch.selected_sat_mask[:n_slot0]
         self.assertFalse(bool(bw_mask_sim_slot0.any().item()))
 
         # Recomputing logprobs on the PyTorch actor must match native rollout old_logprobs.
         rollout_old = view_sim.old_logprobs.detach().clone()
-        learner_sim._refresh_native_rollout_old_logprobs(view_sim)
+        learner_sim._refresh_actor_old_logprobs_from_training_view(view_sim)
         recomputed = view_sim.old_logprobs.detach().clone()
         max_diff = float(torch.max(torch.abs(rollout_old - recomputed)).item())
         self.assertLess(max_diff, 1e-4)
@@ -281,11 +289,17 @@ class AblationSwitchesTests(unittest.TestCase):
             group = make_structured_driver_group(cfg, num_envs=2, backend="sync", mode="train")
             try:
                 learner.bind_native_runtime_contract(group)
+                group.reset_many([8000 + idx for idx in range(2)])
                 learner.begin_native_rollout(group, rollout_env_steps=4, num_envs=2)
-                for idx in range(2):
-                    group[idx].reset(seed=8000 + idx)
-                batch_view = learner.collect_native_rollout(group, horizon=4, deterministic=False)
-                self.assertEqual(batch_view.transition_count, 8, msg=label)
+                buf = StructuredRolloutBuffer()
+                learner.collect_env_horizon_native_tensor_policy(
+                    group,
+                    buffer=buf,
+                    horizon=4,
+                    deterministic=False,
+                )
+                views = buf.build_rollout_views(device)
+                self.assertEqual(views.training_view.transition_count, 8, msg=label)
             finally:
                 close_fn = getattr(group, "close", None)
                 if callable(close_fn):
@@ -315,7 +329,7 @@ class AblationSwitchesTests(unittest.TestCase):
             info = load_state_dict_forgiving(scaled_actor, base_state)
             self.assertEqual(info.get("missing_keys"), [])
             self.assertEqual(info.get("unexpected_keys"), [])
-            summary, rows, _ = evaluate_structured_actor_exec_sources(
+            summary, rows = evaluate_structured_actor_exec_sources(
                 cfg_eval,
                 scaled_actor,
                 device=device,

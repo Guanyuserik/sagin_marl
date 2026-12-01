@@ -161,7 +161,7 @@ def _evaluate_rows(
 
     all_rows: list[dict[str, float]] = []
     for base in bases:
-        _, rows, _ = evaluate_structured_actor_exec_sources(
+        _, rows = evaluate_structured_actor_exec_sources(
             cfg,
             actor,
             device=device,
@@ -285,11 +285,11 @@ def _measure_actor_latency_ms_per_slot(cfg: Any, actor: Any, *, device: Any, num
     )
     group = make_structured_driver_group(cfg, num_envs=1, backend="sync", mode="eval")
     try:
-        group[0].reset(seed=20421000)
+        group.reset_many([20421000])
         learner.begin_native_rollout(group, rollout_env_steps=int(num_slots), num_envs=1)
         # Warmup once before timing full horizon.
         learner.collect_env_horizon_native_tensor_policy(group, None, horizon=4, deterministic=True)
-        group[0].reset(seed=20421000)
+        group.reset_many([20421000])
         learner.begin_native_rollout(group, rollout_env_steps=int(num_slots), num_envs=1)
         if device.type == "cuda":
             torch.cuda.synchronize(device)
