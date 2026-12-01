@@ -880,14 +880,18 @@ def _prefix_keys(values: dict[str, float], prefix: str, *, keep_prefixed_stage_k
     return out
 
 
-def _force_joint_config(cfg: Any, *, reward_mode: str) -> None:
-    cfg.reward_mode = str(reward_mode)
-    cfg.train_accel = True
-    cfg.train_sat = True
-    cfg.train_bw = True
-    cfg.exec_accel_source = "policy"
-    cfg.exec_sat_source = "policy"
-    cfg.exec_bw_source = "policy"
+def _force_joint_config(cfg: Any, *, reward_mode: str | None) -> None:
+    if reward_mode is not None:
+        cfg.reward_mode = str(reward_mode)
+    cfg.exec_accel_source = str(getattr(cfg, "exec_accel_source", "policy") or "policy")
+    cfg.exec_sat_source = str(getattr(cfg, "exec_sat_source", "policy") or "policy")
+    cfg.exec_bw_source = str(getattr(cfg, "exec_bw_source", "policy") or "policy")
+    raw_train_accel = getattr(cfg, "train_accel", None)
+    raw_train_sat = getattr(cfg, "train_sat", None)
+    raw_train_bw = getattr(cfg, "train_bw", None)
+    cfg.train_accel = bool(cfg.exec_accel_source == "policy") if raw_train_accel is None else bool(raw_train_accel)
+    cfg.train_sat = bool(cfg.exec_sat_source == "policy") if raw_train_sat is None else bool(raw_train_sat)
+    cfg.train_bw = bool(cfg.exec_bw_source == "policy") if raw_train_bw is None else bool(raw_train_bw)
     cfg.structured_actor_update_mode = "ppo"
     cfg.accel_update_mode = "ppo"
     cfg.sat_update_mode = "ppo"
@@ -895,7 +899,8 @@ def _force_joint_config(cfg: Any, *, reward_mode: str) -> None:
     cfg.actor_advantage_normalize_enabled = True
     cfg.stagewise_advantage_norm_enabled = True
     cfg.train_trace_enabled = False
-    _configure_accel_safety_for_training(cfg, stage_id=0)
+    if bool(cfg.train_accel):
+        _configure_accel_safety_for_training(cfg, stage_id=0)
 
 
 def _make_joint_learner(cfg: Any, *, device: torch.device) -> StructuredMAPPO:
@@ -919,9 +924,9 @@ def _make_joint_learner(cfg: Any, *, device: torch.device) -> StructuredMAPPO:
         critic_optimizer=torch.optim.Adam(critic.parameters(), lr=float(cfg.critic_lr)),
         device=device,
         cfg=cfg,
-        train_accel=True,
-        train_sat=True,
-        train_bw=True,
+        train_accel=bool(cfg.train_accel),
+        train_sat=bool(cfg.train_sat),
+        train_bw=bool(cfg.train_bw),
         exec_accel_source=str(cfg.exec_accel_source),
         exec_sat_source=str(cfg.exec_sat_source),
         exec_bw_source=str(cfg.exec_bw_source),
@@ -2524,7 +2529,7 @@ def main() -> None:
         default=None,
         help="Override cfg.structured_env_tensor_backend, e.g. 'cpu' when CUDA is unavailable.",
     )
-    parser.add_argument("--reward_mode", default="positive_weighted_workload_level")
+    parser.add_argument("--reward_mode", default=None)
     parser.add_argument("--cold_critic_lr", type=float, default=None)
     parser.add_argument("--cold_critic_epochs", type=int, default=None)
     parser.add_argument("--tracking_critic_lr", type=float, default=None)
@@ -2853,7 +2858,7 @@ def main() -> None:
     run_dir = Path(args.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     cfg = load_config(args.config)
-    _force_joint_config(cfg, reward_mode=str(args.reward_mode))
+    _force_joint_config(cfg, reward_mode=args.reward_mode)
     validate_satellite_control_consistency(
         cfg,
         train_sat=bool(cfg.train_sat),
@@ -3285,7 +3290,9 @@ def main() -> None:
                         or final_ev_after < float(hard_floor)
                     )
                 )
-                actor_skip_by_stage[int(stage_id)] = bool(below_hard)
+                actor_skip_by_stage[int(stage_id)] = bool(below_hard) or (
+                    not bool(learner.train_actor_stage.get(int(stage_id), True))
+                )
                 stats["critic_ev_gate_enabled"] = float(1.0 if gate_enabled else 0.0)
                 stats["critic_ev_gate_soft_target"] = float(soft_target)
                 stats["critic_ev_gate_hard_floor"] = float(hard_floor)

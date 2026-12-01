@@ -187,6 +187,7 @@ enum IntParamIndex : int {
   kParamSatDecisionInterval = 92,
   kParamTopologyDppGuMaxSelect = 93,
   kParamTopologyDppAccelNumCandidates = 94,
+  kParamActorSimultaneousObsEnabled = 95,
 };
 
 enum AccelEgoField : int {
@@ -9213,6 +9214,11 @@ __global__ void prepare_initial_accel_live_kernel(int64_t slot64, int64_t active
   __syncthreads();
   write_accel_obs_parallel(a, static_cast<int>(active_idx), static_cast<int>(active_idx), e);
   __syncthreads();
+  if (ip(a, kParamActorSimultaneousObsEnabled)) {
+    write_sat_live_obs_parallel(a, static_cast<int>(active_idx), e);
+    write_bw_live_obs_parallel(a, static_cast<int>(active_idx), e);
+    __syncthreads();
+  }
   copy_runtime_state_snapshot_to_history_parallel(
       a,
       kFHistAccelRuntimeStateBase,
@@ -9319,8 +9325,10 @@ __global__ void accel_to_sat_live_kernel(int64_t slot, int64_t active_idx, int64
   __syncthreads();
   write_world_from_stage_parallel(a, sat_stage, kFHistSatWorld, kBHistSatWorld, hist_env_row(a, static_cast<int>(slot), e), e);
   __syncthreads();
-  write_sat_live_obs_parallel(a, sat_stage, e);
-  __syncthreads();
+  if (!ip(a, kParamActorSimultaneousObsEnabled)) {
+    write_sat_live_obs_parallel(a, sat_stage, e);
+    __syncthreads();
+  }
   copy_runtime_state_snapshot_to_history_parallel(
       a,
       kFHistSatRuntimeStateBase,
@@ -9438,7 +9446,9 @@ __global__ void sat_to_bw_live_kernel(int64_t slot, int64_t sat_source_mode) {
   __syncthreads();
   write_world_from_stage_parallel(a, bw_stage, kFHistBwWorld, kBHistBwWorld, hist_env_row(a, static_cast<int>(slot), e), e);
   __syncthreads();
-  write_bw_live_obs_parallel(a, bw_stage, e);
+  if (!ip(a, kParamActorSimultaneousObsEnabled)) {
+    write_bw_live_obs_parallel(a, bw_stage, e);
+  }
   const int gu = static_cast<int>(ip(a, kParamNumGu));
   const int users_obs = static_cast<int>(ip(a, kParamUsersObsMax));
   const int sat = static_cast<int>(ip(a, kParamNumSat));
@@ -10087,6 +10097,7 @@ __global__ void finish_commit_prepare_live_kernel(
     const float positive_weighted_level = 1.0f / (1.0f + log1pf(fmaxf(workload_after + workload_drop, 0.0f)));
     const float gu_queue_level = -(sh_q_gu + sh_gu_drop_sum) / arrival_ref;
     const float system_queue_level = -(q_total + sh_drop_sum) / arrival_ref;
+    const float positive_system_queue_level = 1.0f / (1.0f + log1pf(fmaxf(-system_queue_level, 0.0f)));
     const float gu_service_queue = (sh_service_sum - sh_q_gu - sh_gu_drop_sum) / arrival_ref;
 
     const float qmax_total = positive_config_scale(qmax_gu * fmaxf(static_cast<float>(gu), 1.0f) +
@@ -10124,6 +10135,8 @@ __global__ void finish_commit_prepare_live_kernel(
       reward = gu_service_queue;
     } else if (ip(a, kParamRewardMode) == 9) {
       reward = relative_weighted_delta;
+    } else if (ip(a, kParamRewardMode) == 12) {
+      reward = positive_system_queue_level;
     } else {
       const float queue_delta = clampf_device((prev_gu_sum + prev_uav_sum + prev_sat_sum - q_total) / qmax_total, -1.0f, 1.0f);
       float raw_reward = fp(a, kFpEtaService, 1.0f) * x_acc_raw +
@@ -10481,6 +10494,11 @@ __global__ void finish_commit_prepare_live_kernel(
         finish_profile_out,
         finish_profile_stride,
         &sh_accel_obs_profile_clock);
+    if (ip(a, kParamActorSimultaneousObsEnabled)) {
+      write_sat_live_obs_parallel(a, next_stage, e);
+      write_bw_live_obs_parallel(a, next_stage, e);
+      __syncthreads();
+    }
     finish_profile_mark(
         finish_profile_out,
         finish_profile_stride,

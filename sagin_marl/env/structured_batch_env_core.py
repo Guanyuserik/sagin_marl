@@ -8767,6 +8767,10 @@ def _build_fast_bw_step_metrics_tensor_impl(
         reward_t = workload_rewards_t.gu_queue_level.to(dtype=torch.float32)
     elif reward_mode == "system_queue_level":
         reward_t = workload_rewards_t.system_queue_level.to(dtype=torch.float32)
+    elif reward_mode == "positive_system_queue_level":
+        reward_t = (1.0 / (1.0 + torch.log1p(torch.clamp(-workload_rewards_t.system_queue_level, min=0.0)))).to(
+            dtype=torch.float32
+        )
     elif reward_mode == "gu_service_queue":
         reward_t = workload_rewards_t.gu_service_queue.to(dtype=torch.float32)
     else:
@@ -12354,6 +12358,7 @@ class StructuredBatchEnvCore:
             "relative_weighted_workload_delta": 9,
             "sat_relay_processed": 10,
             "sat_backhaul_drop": 11,
+            "positive_system_queue_level": 12,
         }.get(str(main.bw_reward_mode_active), 0)
         traffic_model_code = 1 if str(getattr(cfg, "traffic_model", "homogeneous") or "homogeneous").strip().lower() == "sticky_subset_hotspot" else 0
         pathloss_mode_code = 1 if str(domains.channel.pathloss_mode) == "free_space" else 0
@@ -12463,6 +12468,7 @@ class StructuredBatchEnvCore:
             max(int(getattr(cfg, "sat_decision_interval", 1) or 1), 1),
             max(int(getattr(cfg, "topology_dpp_gu_max_select", 6) or 6), 1),
             max(int(getattr(cfg, "topology_dpp_accel_num_candidates", 9) or 9), 1),
+            int(bool(getattr(cfg, "actor_simultaneous_obs_enabled", False))),
         )
         float_params = (
             float(domains.numeric.access_eta_quantum),

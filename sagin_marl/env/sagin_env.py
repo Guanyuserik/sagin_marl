@@ -921,6 +921,9 @@ class SaginParallelEnv(ParallelEnv):
         )
         return float(-(q_total_after + drop_total) / arrival_ref)
 
+    def _reward_positive_system_queue_level(self) -> float:
+        return float(1.0 / (1.0 + np.log1p(max(-self._reward_system_queue_level(), 0.0))))
+
     def _reward_gu_service_queue(self) -> float:
         arrival_ref = self._arrival_ref()
         gu_backlog_after = float(np.sum(np.asarray(self.gu_queue, dtype=np.float32)))
@@ -4355,6 +4358,7 @@ class SaginParallelEnv(ParallelEnv):
             "sat_backhaul_drop",
             "gu_queue_level",
             "system_queue_level",
+            "positive_system_queue_level",
             "gu_service_queue",
         }:
             raise ValueError(f"Unsupported reward_mode: {reward_mode}")
@@ -4683,6 +4687,7 @@ class SaginParallelEnv(ParallelEnv):
         reward_positive_weighted_workload_level = self._reward_positive_weighted_workload_level()
         reward_gu_queue_level = self._reward_gu_queue_level()
         reward_system_queue_level = self._reward_system_queue_level()
+        reward_positive_system_queue_level = self._reward_positive_system_queue_level()
         reward_gu_service_queue = self._reward_gu_service_queue()
 
         if reward_mode == "controllable_flow":
@@ -4963,6 +4968,32 @@ class SaginParallelEnv(ParallelEnv):
             term_close_risk = 0.0
             term_energy = 0.0
             raw_reward = reward_system_queue_level
+        elif reward_mode == "positive_system_queue_level":
+            term_service = 0.0
+            term_throughput_access = 0.0
+            term_throughput_backhaul = 0.0
+            term_queue_gu_arrival = 0.0
+            eta_drop_default = 0.0
+            eta_drop_gu = 0.0
+            eta_drop_uav = 0.0
+            eta_drop_sat = 0.0
+            term_drop_gu = 0.0
+            term_drop_uav = 0.0
+            term_drop_sat = 0.0
+            term_drop_step = 0.0
+            term_drop = 0.0
+            queue_weight = 0.0
+            q_delta_weight = 0.0
+            crash_weight = 0.0
+            term_queue = 0.0
+            term_pre_overflow_risk = 0.0
+            term_pre_service_gap = 0.0
+            term_q_delta = 0.0
+            term_centroid = 0.0
+            term_accel = 0.0
+            term_close_risk = 0.0
+            term_energy = 0.0
+            raw_reward = reward_positive_system_queue_level
         elif reward_mode == "gu_service_queue":
             term_service = 0.0
             term_throughput_access = 0.0

@@ -584,6 +584,7 @@ class SaginConfig:
     structured_actor_input_norm_enabled: bool = False
     structured_critic_input_norm_enabled: bool = False
     structured_actor_backbone: str = "topology_aware"  # "topology_aware" | "flat_mlp"
+    actor_simultaneous_obs_enabled: bool = False
     kl_coef: float = 0.0
     target_kl: float = 0.0
     kl_stop: bool = False
@@ -1335,6 +1336,7 @@ def _finalize_config(cfg: SaginConfig) -> None:
     if actor_backbone not in {"topology_aware", "flat_mlp"}:
         raise ValueError("structured_actor_backbone must be one of {'topology_aware', 'flat_mlp'}.")
     cfg.structured_actor_backbone = actor_backbone
+    cfg.actor_simultaneous_obs_enabled = bool(getattr(cfg, "actor_simultaneous_obs_enabled", False))
     mode = str(getattr(cfg, "access_fading_mode", "ergodic_rician") or "ergodic_rician").strip().lower()
     if mode in {"none", "off", "disabled"}:
         mode = "large_scale"
