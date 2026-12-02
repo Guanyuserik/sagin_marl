@@ -2570,15 +2570,19 @@ def _write_metrics(path: Path, rows: list[dict[str, float]]) -> None:
     if not rows:
         return
     keys: list[str] = []
+    seen: set[str] = set()
     for row in rows:
         for key in row:
-            if key not in keys:
+            if key not in seen:
+                seen.add(key)
                 keys.append(key)
-    with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=keys)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
             writer.writerow(row)
+    tmp.replace(path)
 
 
 def _apply_exec_overrides(cfg: Any, stage_id: int, args: argparse.Namespace) -> None:

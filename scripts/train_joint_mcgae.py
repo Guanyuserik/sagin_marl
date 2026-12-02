@@ -3820,19 +3820,6 @@ def main() -> None:
             )
             if checkpoint_eval_due:
                 checkpoint_suffix = f"u{update + 1:04d}"
-                _save_joint_checkpoint(
-                    run_dir / f"checkpoint_eval_{checkpoint_suffix}.pt",
-                    learner=learner,
-                    critic_optimizer=critic_optimizer,
-                    actor_optimizers=actor_optimizers,
-                    cfg=cfg,
-                    args=args,
-                    hparams=hparams,
-                    update=update + 1,
-                    completed=True,
-                    device=device,
-                    checkpoint_eval_state=checkpoint_eval_state,
-                )
                 eval_summary = _evaluate_joint_checkpoint(
                     cfg,
                     learner,
@@ -3857,6 +3844,20 @@ def main() -> None:
                     eval_flags["quality_early_stop_triggered"] = 0.0
                     eval_flags["reward_early_stop_triggered"] = 0.0
                     eval_flags["early_stop_triggered"] = 0.0
+                _save_joint_checkpoint(
+                    run_dir / f"checkpoint_eval_{checkpoint_suffix}.pt",
+                    learner=learner,
+                    critic_optimizer=critic_optimizer,
+                    actor_optimizers=actor_optimizers,
+                    cfg=cfg,
+                    args=args,
+                    hparams=hparams,
+                    update=update + 1,
+                    completed=True,
+                    device=device,
+                    checkpoint_eval_state=checkpoint_eval_state,
+                    checkpoint_eval_summary=eval_summary,
+                )
                 append_structured_checkpoint_eval_row(
                     str(checkpoint_eval_csv_path),
                     _checkpoint_eval_row_payload(
