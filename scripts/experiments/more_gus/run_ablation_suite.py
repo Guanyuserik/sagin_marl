@@ -135,6 +135,8 @@ def cmd_train(args: argparse.Namespace) -> None:
     if args.resume:
         cmd.extend(["--resume", str(Path(args.resume).resolve())])
     env = dict(os.environ)
+    env.setdefault("SAGIN_MARL_SKIP_PRUNE_GC", "1")
+    env.setdefault("PYTHONFAULTHANDLER", "1")
     if args.gpu is not None:
         env["CUDA_VISIBLE_DEVICES"] = str(args.gpu)
     log_path = run_dir / "train.log"
