@@ -390,6 +390,98 @@ def cmd_eval_scalability(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_eval_stress(args: argparse.Namespace) -> None:
+    if args.gpu is not None:
+        os.environ["CUDA_VISIBLE_DEVICES"] = str(args.gpu)
+    import torch
+
+    from sagin_marl.env.config import _finalize_config, load_config
+    from sagin_marl.rl.structured_eval import _fixed_policy_exec_sources
+    from sagin_marl.rl.structured_factory import build_structured_modules_from_config
+    from sagin_marl.utils.checkpoint import load_state_dict_forgiving
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    base_cfg = load_config(str(NOMINAL_CFG))
+    stress_grid: list[tuple[str, dict[str, Any]]] = [
+        ("nominal", {}),
+        ("load_1.5x", {"task_arrival_rate": float(base_cfg.task_arrival_rate) * 1.5}),
+        ("load_2.0x", {"task_arrival_rate": float(base_cfg.task_arrival_rate) * 2.0}),
+        ("access_2MHz", {"b_acc": 2.0e6}),
+        ("backhaul_5MHz", {"b_backhaul_per_sat": 5.0e6, "b_sat_total": 5.0e6}),
+        ("cpu_25GHz", {"sat_cpu_freq": 2.5e10}),
+    ]
+
+    entries: list[dict[str, Any]] = []
+    for raw_spec in args.specs:
+        # Format: label=config_path::checkpoint_or_fixed_policy
+        if "=" not in raw_spec or "::" not in raw_spec:
+            raise ValueError(f"Expected spec 'label=config_path::ckpt_or_fixed', got {raw_spec!r}")
+        label, rhs = raw_spec.split("=", 1)
+        cfg_ref, target = rhs.split("::", 1)
+        cfg_template = load_config(str(Path(cfg_ref).resolve()))
+        entries.append({"label": label, "cfg_template": cfg_template, "target": target})
+
+    import copy
+
+    rows_out: list[dict[str, Any]] = []
+    for cond_name, changes in stress_grid:
+        for item in entries:
+            label = item["label"]
+            target = item["target"]
+            cfg = copy.deepcopy(item["cfg_template"])
+            for k, v in changes.items():
+                setattr(cfg, k, v)
+            cfg.critic_compile_enabled = False
+            cfg.stage_actor_compile_enabled = False
+            _finalize_config(cfg)
+
+            if target.startswith("fixed:"):
+                policy_name = target.split(":", 1)[1]
+                sources = _fixed_policy_exec_sources(policy_name)
+                actor = build_structured_modules_from_config(cfg).actor.to(device).eval()
+                ckpt_update = -1
+            else:
+                ckpt_path = Path(target).resolve()
+                ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
+                actor = build_structured_modules_from_config(cfg).actor.to(device).eval()
+                info = load_state_dict_forgiving(actor, ckpt.get("actor", ckpt))
+                if any(info.get(k) for k in ("missing_keys", "unexpected_keys", "adapted_keys", "skipped_keys")):
+                    raise RuntimeError(f"Strict load failed for {label} ({ckpt_path}): {info}")
+                sources = (
+                    str(getattr(cfg, "exec_accel_source", "policy")),
+                    str(getattr(cfg, "exec_sat_source", "policy")),
+                    str(getattr(cfg, "exec_bw_source", "policy")),
+                )
+                ckpt_update = int(ckpt.get("update", -1) or -1)
+
+            summary, _ = _evaluate_rows(
+                cfg,
+                actor,
+                device=device,
+                bases=list(TEST_BASES),
+                episodes_per_base=int(args.episodes_per_base),
+                num_envs=int(args.num_envs),
+                exec_accel_source=sources[0],
+                exec_sat_source=sources[1],
+                exec_bw_source=sources[2],
+            )
+            entry = {
+                "condition": cond_name,
+                "model": label,
+                "update": ckpt_update,
+                **summary,
+            }
+            rows_out.append(entry)
+            print(
+                f"[stress] {cond_name:14s} {label:28s}: proc={entry['processed_ratio_eval']:.4f} "
+                f"drop={entry['drop_ratio_eval']:.4f} q_mbit={entry['queue_total_mean_mbit']:7.2f} "
+                f"d_sys={entry['d_sys_proxy']:6.2f} coll={entry['collision_episode_fraction']:.4f}",
+                flush=True,
+            )
+
+    _write_json(Path(args.out).resolve(), {"bases": list(TEST_BASES), "results": rows_out})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="5-axis ablation & zero-shot scalability runner")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -423,6 +515,14 @@ def main() -> None:
     p_scale.add_argument("--gpu", type=int, default=None)
     p_scale.add_argument("--out", required=True)
     p_scale.set_defaults(func=cmd_eval_scalability)
+
+    p_stress = sub.add_parser("eval-stress")
+    p_stress.add_argument("--specs", nargs="+", required=True, help="label=config_path::ckpt_or_fixed:<policy>")
+    p_stress.add_argument("--episodes_per_base", type=int, default=32)
+    p_stress.add_argument("--num_envs", type=int, default=32)
+    p_stress.add_argument("--gpu", type=int, default=None)
+    p_stress.add_argument("--out", required=True)
+    p_stress.set_defaults(func=cmd_eval_stress)
 
     args = parser.parse_args()
     args.func(args)
