@@ -410,6 +410,9 @@ def cmd_eval_stress(args: argparse.Namespace) -> None:
         ("backhaul_5MHz", {"b_backhaul_per_sat": 5.0e6, "b_sat_total": 5.0e6}),
         ("cpu_25GHz", {"sat_cpu_freq": 2.5e10}),
     ]
+    if args.conditions:
+        allowed = set(args.conditions)
+        stress_grid = [item for item in stress_grid if item[0] in allowed]
 
     entries: list[dict[str, Any]] = []
     for raw_spec in args.specs:
@@ -518,6 +521,7 @@ def main() -> None:
 
     p_stress = sub.add_parser("eval-stress")
     p_stress.add_argument("--specs", nargs="+", required=True, help="label=config_path::ckpt_or_fixed:<policy>")
+    p_stress.add_argument("--conditions", nargs="*", default=None, help="Optional subset of stress condition names")
     p_stress.add_argument("--episodes_per_base", type=int, default=32)
     p_stress.add_argument("--num_envs", type=int, default=32)
     p_stress.add_argument("--gpu", type=int, default=None)
